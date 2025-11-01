@@ -1,0 +1,834 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, addDoc, serverTimestamp, query, orderBy, onSnapshot } from 'firebase/firestore';
+import { Loader2, Send, Home, Gamepad2, MessageSquare, Bot, Info, Mail, Globe } from 'lucide-react';
+
+// --- Global Context Variables (Provided by Canvas) ---
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+// --- Firebase Initialization and Auth Logic ---
+let db;
+let auth;
+
+// --- Translation Data (Tamil: ta, English: en, Sinhala: si) ---
+const TRANSLATIONS = {
+    'ta': {
+        title: "SJ Casino", // Base Title (for SEO/Window Title)
+        casino_label: "Casino", // "Casino" part of the main title
+        app_tagline: "அனைத்தும் ஒரே இடத்தில்", // Tagline for header
+        motto_value: "விளையாட்டு மூலம் புதிய உலகங்களை உருவாக்குதல் மற்றும் மகிழ்ச்சியைப் பரப்புதல்",
+        motto_en: "(Creating new worlds through play and spreading joy)",
+        motto: "மந்திரச் சொல்",
+        home: "முகப்பு", games: "விளையாட்டுக்கள்", feedback: "கருத்து", ai_chat: "AI உரையாடல்", about: "பற்றி",
+        // Home Content
+        home_title: "முகப்புப் பக்கம்", home_subtitle: "உங்களுக்குத் தேவையான அனைத்து அம்சங்களும் இங்கே உள்ளன.",
+        feature_ai_chat: "உதவிக்கு AI உடன் பேசவும்.", feature_games: "வேடிக்கையான விளையாட்டுகளை விளையாடவும்.",
+        feature_feedback: "உங்கள் கருத்துக்களைப் பதிவு செய்யவும்.", feature_about: "இணையதளத்தின் விவரங்களைத் தெரிந்து கொள்ளவும்.",
+        nav_hint: "மேலே உள்ள பொத்தான்களைப் பயன்படுத்தி பிரிவுகளுக்குச் செல்லவும்.",
+        // Games (New Keys for Sliding Puzzle)
+        games_title: "விளையாட்டுக்கள்", 
+        games_subtitle: "இப்போது ஒரு புதிர் விளையாட்டை விளையாடலாம்! மேலும் விளையாட்டுகளை கருத்துப் பிரிவில் கேட்கலாம்.",
+        game_slide_title: "ஸ்லைடிங் புதிர் (3x3)",
+        game_slide_desc: "ஒரே ஒரு வெற்றிடத்தைப் பயன்படுத்தி ஓடுகளை வரிசைப்படுத்துங்கள் (1-8).",
+        game_win: "வெற்றி! வாழ்த்துக்கள்!",
+        game_reset: "மீண்டும் தொடங்கு",
+        game_moves: "நகர்வுகள்",
+        game_feedback_hint: "எந்த விளையாட்டு உங்களுக்கு வேண்டும் என்று கருத்துப் பிரிவில் நீங்கள் தெரிவிக்கலாம்!",
+        // AI Chat
+        ai_chat_title: "AI உரையாடல்", ai_chat_initial: "வணக்கம்! நான் உங்கள் AI உதவியாளர். உங்களுக்கு எப்படி உதவ முடியும்?",
+        ai_chat_input: "உங்கள் செய்தியை உள்ளிடவும்...", ai_chat_send: "அனுப்பு",
+        // Feedback
+        feedback_title: "கருத்து", feedback_input: "உங்கள் கருத்தை இங்கு உள்ளிடவும்...",
+        feedback_submit: "கருத்தைச் சமர்ப்பிக்கவும்", feedback_success: "கருத்து வெற்றிகரமாக சமர்ப்பிக்கப்பட்டது! நன்றி.",
+        feedback_error: "கருத்தைச் சமர்ப்பிப்பதில் பிழை ஏற்பட்டது.", feedback_past: "உங்கள் முந்தைய கருத்துக்கள்",
+        feedback_none: "இதுவரை கருத்துக்கள் எதுவும் சமர்ப்பிக்கப்படவில்லை.",
+        // Footer
+        creator: "உருவாக்கியவர்", role: "விளையாட்டு உருவாக்குனர்", support: "ஆதரவு / பணம் செலுத்துதல்",
+        payment_site_label: "டிஜிட்டல் கட்டணத் தளம் (Digital Payment Site)", payment_site_link_text: "கட்டணப் பக்கம் செல்ல",
+        ac_number: "A/C எண்", confirm_payment: "தயவுசெய்து பரிவர்த்தனை செய்வதற்கு முன் உறுதிப்படுத்தவும்.",
+        tech: "தொழில்நுட்பம்", user_id: "பயனர் ID", loading: "பயன்பாடு ஏற்றப்படுகிறது...", error_response: "மன்னிக்கவும், பதிலை வழங்க முடியவில்லை.",
+    },
+    'en': {
+        title: "SJ Casino",
+        casino_label: "Casino",
+        app_tagline: "All-in-One App",
+        motto_value: "Creating new worlds through play and spreading joy",
+        motto_en: "",
+        motto: "Motto",
+        home: "Home", games: "Games", feedback: "Feedback", ai_chat: "AI Chat", about: "About",
+        // Home Content
+        home_title: "Home Page", home_subtitle: "All the features you need are available here.",
+        feature_ai_chat: "Talk to AI for assistance.", feature_games: "Play fun and engaging games.",
+        feature_feedback: "Record your feedback and suggestions.", feature_about: "Know more about the website.",
+        nav_hint: "Use the buttons above to navigate between sections.",
+        // Games (New Keys for Sliding Puzzle)
+        games_title: "Games", 
+        games_subtitle: "Let's play a puzzle game now! You can request more games in the Feedback section.",
+        game_slide_title: "Sliding Puzzle (3x3)",
+        game_slide_desc: "Arrange the tiles (1-8) using the single empty space.",
+        game_win: "Solved! Congratulations!",
+        game_reset: "Restart Game",
+        game_moves: "Moves",
+        game_feedback_hint: "You can suggest which game you want in the Feedback section!",
+        // AI Chat
+        ai_chat_title: "AI Chat", ai_chat_initial: "Hello! I am your AI assistant. How can I help you?",
+        ai_chat_input: "Enter your message...", ai_chat_send: "Send",
+        // Feedback
+        feedback_title: "Feedback", feedback_input: "Enter your feedback here...",
+        feedback_submit: "Submit Feedback", feedback_success: "Feedback submitted successfully! Thank you.",
+        feedback_error: "Error submitting feedback.", feedback_past: "Your Past Feedbacks",
+        feedback_none: "No feedbacks submitted yet.",
+        // Footer
+        creator: "Creator", role: "Game Creator", support: "Support / Payment",
+        payment_site_label: "Digital Payment Site", payment_site_link_text: "Go to Payment Page",
+        ac_number: "A/C Number", confirm_payment: "Please confirm before making any transaction.",
+        tech: "Technology", user_id: "User ID", loading: "Loading Application...", error_response: "Sorry, could not provide a response.",
+    },
+    'si': {
+        title: "SJ Casino",
+        casino_label: "Casino",
+        app_tagline: "සියල්ල එක තැනක",
+        motto_value: "ක්‍රීඩාව හරහා නව ලෝක නිර්මාණය කිරීම සහ සතුට පැතිරවීම",
+        motto_en: "(Creating new worlds through play and spreading joy)",
+        motto: "ආදර්ශ පාඨය",
+        home: "මුල් පිටුව", games: "ක්‍රීඩා", feedback: "ප්‍රතිචාරය", ai_chat: "AI චැට්", about: "ගැන",
+        // Home Content
+        home_title: "මුල් පිටුව", home_subtitle: "ඔබට අවශ්‍ය සියලුම විශේෂාංග මෙහි ඇත.",
+        feature_ai_chat: "උදව් සඳහා AI සමඟ කතා කරන්න.", feature_games: "විනෝදජනක ක්‍රීඩා කරන්න.",
+        feature_feedback: "ඔබගේ ප්‍රතිචාරය වාර්තා කරන්න.", feature_about: "වෙබ් අඩවිය පිළිබඳ විස්තර දැනගන්න.",
+        nav_hint: "කොටස් අතර මාරු වීමට ඉහත බොත්තම් භාවිතා කරන්න.",
+        // Games (New Keys for Sliding Puzzle)
+        games_title: "ක්‍රීඩා", 
+        games_subtitle: "දැන් ප්‍රහේලිකා ක්‍රීඩාවක් කරමු! ඔබට තවත් ක්‍රීඩා ප්‍රතිචාර කොටසෙන් ඉල්ලිය හැක.",
+        game_slide_title: "ස්ලයිඩින් ප්‍රහේලිකාව (3x3)",
+        game_slide_desc: "තනි හිස් අවකාශය භාවිතා කරමින් ටයිල් (1-8) සකස් කරන්න.",
+        game_win: "විසඳුම! සුභ පැතුම්!",
+        game_reset: "ක්‍රීඩාව නැවත අරඹන්න",
+        game_moves: "චලනයන්",
+        game_feedback_hint: "ඔබට අවශ්‍ය ක්‍රීඩාව කුමක්දැයි ප්‍රතිචාර කොටසේදී අපට දන්වන්න!",
+        // AI Chat
+        ai_chat_title: "AI චැට්", ai_chat_initial: "හෙලෝ! මම ඔබේ AI සහායකයා. මට ඔබට උදව් කළ හැක්කේ කෙසේද?",
+        ai_chat_input: "ඔබගේ පණිවිඩය ඇතුලත් කරන්න...", ai_chat_send: "යවන්න",
+        // Feedback
+        feedback_title: "ප්‍රතිචාරය", feedback_input: "ඔබගේ ප්‍රතිචාරය මෙහි ඇතුලත් කරන්න...",
+        feedback_submit: "ප්‍රතිචාරය ඉදිරිපත් කරන්න", feedback_success: "ප්‍රතිචාරය සාර්ථකව ඉදිරිපත් කරන ලදි! ස්තූතියි.",
+        feedback_error: "ප්‍රතිචාරය ඉදිරිපත් කිරීමේදී දෝෂයක් ඇති විය.", feedback_past: "ඔබගේ අතීත ප්‍රතිචාර",
+        feedback_none: "තවමත් ප්‍රතිචාර ඉදිරිපත් කර නැත.",
+        // Footer
+        creator: "නිර්මාතෘ", role: "ක්‍රීඩා නිර්මාතෘ", support: "සහාය / ගෙවීම්",
+        payment_site_label: "ඩිජිටල් ගෙවීම් අඩවිය (Digital Payment Site)", payment_site_link_text: "ගෙවීම් පිටුවට යන්න",
+        ac_number: "ගිණුම් අංකය", confirm_payment: "ගනුදෙනු කිරීමට පෙර කරුණාකර තහවුරු කරන්න.",
+        tech: "තාක්ෂණය", user_id: "පරිශීලක ID", loading: "යෙදුම පූරණය වෙමින් පවතී...", error_response: "කණගාටුයි, පිළිතුරක් සැපයීමට නොහැකි විය.",
+    }
+};
+
+// Utility function for exponential backoff during API calls
+const withBackoff = async (fn, maxRetries = 5) => {
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+        try {
+            return await fn();
+        } catch (error) {
+            if (attempt === maxRetries - 1) throw error;
+            const delay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
+            console.warn(`Attempt ${attempt + 1} failed. Retrying in ${delay}ms...`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+        }
+    }
+};
+
+const LanguageSelector = ({ language, setLanguage }) => (
+    <div className="flex justify-center sm:justify-end mt-4 sm:mt-0 space-x-2 p-2 bg-gray-800 rounded-xl shadow-inner border border-gray-700">
+        <Globe className="w-5 h-5 text-gray-400 my-auto" />
+        {Object.keys(TRANSLATIONS).map(langKey => (
+            <button
+                key={langKey}
+                onClick={() => setLanguage(langKey)}
+                className={`py-1 px-3 text-sm font-semibold rounded-lg transition duration-200 ${
+                    language === langKey
+                        ? 'bg-purple-600 text-yellow-300 shadow-lg shadow-purple-500/50'
+                        : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                }`}
+                aria-label={`Switch to ${langKey === 'ta' ? 'Tamil' : langKey === 'en' ? 'English' : 'Sinhala'}`}
+            >
+                {langKey.toUpperCase()}
+            </button>
+        ))}
+    </div>
+);
+
+const HeaderButton = ({ icon: Icon, label, isActive, onClick }) => (
+    <button
+        onClick={onClick}
+        className={`flex flex-col items-center p-3 rounded-xl transition-all duration-300 ease-in-out ${
+            isActive
+                ? 'bg-purple-700 text-yellow-300 shadow-xl shadow-purple-500/80 transform scale-105' // Glowing active state
+                : 'bg-gray-800 text-gray-300 hover:bg-purple-900 hover:text-yellow-400 shadow-md' // Darker inactive state
+        }`}
+        aria-label={label}
+    >
+        <Icon className="w-5 h-5" />
+        <span className="text-xs font-medium mt-1 hidden sm:inline">{label}</span>
+    </button>
+);
+
+// --- AI Chat Component ---
+const AIChat = ({ userId, t }) => {
+    const [messages, setMessages] = useState([
+        { role: 'model', text: t('ai_chat_initial') }
+    ]);
+    const [input, setInput] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+    const chatEndRef = useRef(null);
+
+    // Scrolls to the latest message whenever messages change
+    useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [messages]);
+
+    const handleSend = async () => {
+        if (!input.trim() || isLoading) return;
+
+        const userMessage = input.trim();
+        setInput('');
+        setIsLoading(true);
+        setMessages(prev => [...prev, { role: 'user', text: userMessage }]);
+
+        try {
+            const systemPrompt = "You are a friendly and helpful assistant. Respond primarily in the language of the user's query, or in Tamil if the query is ambiguous. Use web search to answer questions.";
+            const userQuery = userMessage;
+            const apiKey = "";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                tools: [{ "google_search": {} }],
+                systemInstruction: {
+                    parts: [{ text: systemPrompt }]
+                },
+            };
+
+            const response = await withBackoff(() => fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }));
+
+            const result = await response.json();
+            const candidate = result.candidates?.[0];
+            let modelResponseText = t('error_response');
+
+            if (candidate && candidate.content?.parts?.[0]?.text) {
+                modelResponseText = candidate.content.parts[0].text;
+            }
+
+            setMessages(prev => [...prev, { role: 'model', text: modelResponseText }]);
+
+        } catch (error) {
+            console.error('AI Chat API Error:', error);
+            setMessages(prev => [...prev, { role: 'model', text: t('error_response') }]);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const ChatBubble = ({ message }) => (
+        <div className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className={`max-w-xs sm:max-w-md lg:max-w-xl p-3 rounded-2xl shadow-lg my-1 ${
+                message.role === 'user'
+                    ? 'bg-blue-600 text-white rounded-br-none shadow-blue-500/40'
+                    : 'bg-gray-100 text-gray-800 rounded-tl-none shadow-gray-300/40'
+            }`}>
+                <p className="whitespace-pre-wrap text-sm">{message.text}</p>
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="flex flex-col h-full bg-white rounded-lg shadow-xl p-4 sm:p-6">
+            <h2 className="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">{t('ai_chat_title')}</h2>
+            <div className="flex-grow overflow-y-auto space-y-3 pr-2 custom-scrollbar" style={{ height: '50vh', minHeight: '300px' }}>
+                {messages.map((msg, index) => (
+                    <ChatBubble key={index} message={msg} />
+                ))}
+                {isLoading && (
+                    <div className="flex justify-start">
+                         <div className="bg-gray-100 text-gray-800 p-3 rounded-2xl rounded-tl-none shadow-md my-1">
+                            <Loader2 className="w-5 h-5 mr-1 animate-spin text-gray-500" />
+                        </div>
+                    </div>
+                )}
+                <div ref={chatEndRef} />
+            </div>
+            <div className="mt-4 flex space-x-2">
+                <input
+                    type="text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+                    placeholder={t('ai_chat_input')}
+                    className="flex-grow p-3 border border-gray-300 rounded-xl focus:ring-purple-500 focus:border-purple-500 transition duration-150"
+                    disabled={isLoading}
+                />
+                <button
+                    onClick={handleSend}
+                    className={`p-3 rounded-xl text-white transition duration-150 flex items-center justify-center ${
+                        isLoading || !input.trim() ? 'bg-gray-400 cursor-not-allowed' : 'bg-purple-600 hover:bg-purple-700 shadow-md shadow-purple-400/50'
+                    }`}
+                    disabled={isLoading || !input.trim()}
+                    aria-label={t('ai_chat_send')}
+                >
+                    <Send className="w-5 h-5" />
+                </button>
+            </div>
+        </div>
+    );
+};
+
+// --- Feedback Component ---
+const Feedback = ({ db, userId, t }) => {
+    const [feedback, setFeedback] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [message, setMessage] = useState('');
+    const [pastFeedbacks, setPastFeedbacks] = useState([]);
+
+    // Listen for past feedbacks
+    useEffect(() => {
+        if (!db || !userId) return;
+
+        // Path: /artifacts/{appId}/users/{userId}/feedback_submissions
+        const feedbackCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/feedback_submissions`);
+        const q = query(feedbackCollectionRef, orderBy('timestamp', 'desc'));
+
+        const unsubscribe = onSnapshot(q, (snapshot) => {
+            const feedbacks = snapshot.docs.map(doc => ({
+                id: doc.id,
+                ...doc.data(),
+            }));
+            setPastFeedbacks(feedbacks);
+        }, (error) => {
+            console.error("Error fetching feedbacks:", error);
+            setMessage(`${t('feedback_error')} (Error fetching past feedbacks.)`);
+        });
+
+        return () => unsubscribe();
+    }, [db, userId, t]);
+
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!feedback.trim() || isSubmitting || !db) return;
+
+        setIsSubmitting(true);
+        setMessage('');
+
+        try {
+            // Path: /artifacts/{appId}/users/{userId}/feedback_submissions
+            const feedbackCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/feedback_submissions`);
+
+            await addDoc(feedbackCollectionRef, {
+                feedback: feedback.trim(),
+                userId: userId,
+                timestamp: serverTimestamp(),
+            });
+
+            setMessage(`${t('feedback_success')}`);
+            setFeedback('');
+
+        } catch (error) {
+            console.error('Error submitting feedback:', error);
+            setMessage(`${t('feedback_error')}`);
+        } finally {
+            setIsSubmitting(false);
+            setTimeout(() => setMessage(''), 5000);
+        }
+    };
+
+    return (
+        <div className="bg-white p-6 rounded-lg shadow-xl">
+            <h2 className="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">{t('feedback_title')}</h2>
+            <form onSubmit={handleSubmit} className="space-y-4">
+                <textarea
+                    value={feedback}
+                    onChange={(e) => setFeedback(e.target.value)}
+                    placeholder={t('feedback_input')}
+                    rows="5"
+                    className="w-full p-3 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500 transition duration-150"
+                    disabled={isSubmitting || !db}
+                />
+                <button
+                    type="submit"
+                    className={`w-full flex items-center justify-center py-2 px-4 rounded-lg text-white font-semibold transition duration-300 ${
+                        isSubmitting || !feedback.trim() || !db
+                            ? 'bg-gray-400 cursor-not-allowed'
+                            : 'bg-red-600 hover:bg-red-700 shadow-lg shadow-red-400/50 hover:shadow-xl'
+                    }`}
+                    disabled={isSubmitting || !feedback.trim() || !db}
+                >
+                    {isSubmitting ? (
+                        <>
+                            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                            {`${t('feedback_submit').split(' ')[0]}...`}
+                        </>
+                    ) : (
+                        t('feedback_submit')
+                    )}
+                </button>
+            </form>
+
+            {message && (
+                <div className={`mt-4 p-3 rounded-lg text-sm font-medium ${
+                    message.includes(t('feedback_success').split('!')[0]) ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
+                }`}>
+                    {message}
+                </div>
+            )}
+
+            <div className="mt-8 pt-4 border-t border-gray-200">
+                <h3 className="text-xl font-semibold mb-3">{t('feedback_past')}</h3>
+                <div className="max-h-64 overflow-y-auto space-y-3 custom-scrollbar">
+                    {pastFeedbacks.length === 0 ? (
+                        <p className="text-gray-500 text-sm">{t('feedback_none')}</p>
+                    ) : (
+                        pastFeedbacks.map((item) => (
+                            <div key={item.id} className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                                <p className="text-gray-800 italic text-sm">{item.feedback}</p>
+                                <p className="text-xs text-gray-400 mt-1 text-right">
+                                    {item.timestamp ? new Date(item.timestamp.seconds * 1000).toLocaleString(db.app.options.apiKey ? 'en-US' : 'ta-IN') : 'Submitted'}
+                                </p>
+                            </div>
+                        ))
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// --- Games Component (Sliding Puzzle) ---
+const Games = ({ t }) => {
+    const SIZE = 3;
+    const TOTAL_TILES = SIZE * SIZE;
+    
+    // Function to check if the puzzle is solved
+    const checkSolved = (tiles) => {
+        // Winning state: [1, 2, 3, 4, 5, 6, 7, 8, 0]
+        for (let i = 0; i < TOTAL_TILES - 1; i++) {
+            if (tiles[i] !== i + 1) return false;
+        }
+        return tiles[TOTAL_TILES - 1] === 0;
+    };
+    
+    // Function to count inversions (for 3x3, must be even for solvability)
+    const countInversions = (arr) => {
+        let inversions = 0;
+        const nonZeroArr = arr.filter(n => n !== 0);
+        for (let i = 0; i < nonZeroArr.length; i++) {
+            for (let j = i + 1; j < nonZeroArr.length; j++) {
+                if (nonZeroArr[i] > nonZeroArr[j]) {
+                    inversions++;
+                }
+            }
+        }
+        return inversions;
+    };
+
+    // Function to initialize tiles with a guaranteed solvable state
+    const initialTiles = () => {
+        let tiles = Array.from({ length: TOTAL_TILES }, (_, i) => i + 1);
+        tiles[TOTAL_TILES - 1] = 0; // Empty space is 0
+        
+        // Shuffle the tiles (excluding the empty tile at the end)
+        for (let i = TOTAL_TILES - 2; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+        }
+
+        let inversions = countInversions(tiles);
+        
+        // For a 3x3 grid (N=odd), the puzzle is solvable if the number of inversions is even.
+        if (inversions % 2 !== 0) {
+            // If odd, swap two non-zero tiles to make it even (solvable). Swap 1 and 2.
+            const index1 = tiles.indexOf(1);
+            const index2 = tiles.indexOf(2);
+            // Safety check
+            if (index1 !== -1 && index2 !== -1) {
+                 [tiles[index1], tiles[index2]] = [tiles[index2], tiles[index1]];
+            }
+        }
+        
+        return tiles;
+    };
+
+    const [tiles, setTiles] = useState(initialTiles);
+    const [moves, setMoves] = useState(0);
+    const [isSolved, setIsSolved] = useState(false);
+    
+    // Check solve state whenever tiles change
+    useEffect(() => {
+        if (checkSolved(tiles)) {
+            setIsSolved(true);
+        } else {
+            setIsSolved(false);
+        }
+    }, [tiles]);
+
+    const resetGame = () => {
+        setTiles(initialTiles());
+        setMoves(0);
+        setIsSolved(false);
+    };
+
+    const handleTileClick = (index) => {
+        if (isSolved) return;
+
+        const emptyIndex = tiles.indexOf(0);
+        const tileValue = tiles[index];
+
+        // Convert 1D indices to 2D coordinates (row, col)
+        const row = Math.floor(index / SIZE);
+        const col = index % SIZE;
+        const emptyRow = Math.floor(emptyIndex / SIZE);
+        const emptyCol = emptyIndex % SIZE;
+
+        // Check if clicked tile is adjacent to the empty space (0)
+        const isAdjacent = (
+            (Math.abs(row - emptyRow) === 1 && col === emptyCol) || // Vertical move
+            (Math.abs(col - emptyCol) === 1 && row === emptyRow)    // Horizontal move
+        );
+
+        if (isAdjacent) {
+            // Swap the tile and the empty space (0)
+            const newTiles = [...tiles];
+            newTiles[emptyIndex] = tileValue;
+            newTiles[index] = 0;
+
+            setTiles(newTiles);
+            setMoves(m => m + 1);
+        }
+    };
+    
+    // Custom styles for the grid and tiles for better visual appeal
+    const tileStyle = {
+        width: '100px',
+        height: '100px',
+    };
+
+    return (
+        <div className="bg-white p-6 rounded-lg shadow-xl text-center">
+            <h2 className="text-3xl font-extrabold text-purple-700 mb-6 flex justify-center items-center">
+                <Gamepad2 className="w-8 h-8 mr-3" />
+                {t('games_title')}
+            </h2>
+            <p className="text-lg text-gray-700 mb-8">
+                {t('games_subtitle')}
+            </p>
+
+            {/* --- Playable Game Section: Sliding Puzzle --- */}
+            <div className="bg-gray-800 p-6 rounded-xl shadow-2xl shadow-yellow-500/30 mx-auto max-w-sm border-2 border-yellow-500">
+                <h3 className="text-2xl font-bold text-yellow-400 mb-2">{t('game_slide_title')}</h3>
+                <p className="text-sm text-gray-300 mb-4">{t('game_slide_desc')}</p>
+                
+                <div className="flex justify-between items-center mb-4 p-2 bg-gray-700 rounded-lg shadow-inner">
+                    <p className="font-semibold text-lg text-white">
+                        {t('game_moves')}: <span className="text-yellow-400 font-extrabold">{moves}</span>
+                    </p>
+                    <button
+                        onClick={resetGame}
+                        className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg shadow-md transition duration-200 transform hover:scale-105"
+                    >
+                        {t('game_reset')}
+                    </button>
+                </div>
+
+                {/* Puzzle Grid */}
+                <div 
+                    className="grid gap-1 mx-auto bg-gray-900 p-1 rounded-lg shadow-xl"
+                    style={{ 
+                        gridTemplateColumns: `repeat(${SIZE}, 1fr)`,
+                        width: '300px', 
+                        height: '300px',
+                        maxWidth: '100%',
+                        maxHeight: '100%'
+                    }}
+                >
+                    {tiles.map((tile, index) => (
+                        <div
+                            key={index}
+                            onClick={() => handleTileClick(index)}
+                            style={tileStyle}
+                            className={`flex items-center justify-center text-3xl font-extrabold rounded-md shadow-lg transition-all duration-200 select-none ${
+                                tile === 0 
+                                    ? 'bg-gray-900 cursor-default shadow-inner' 
+                                    : 'bg-yellow-400 text-gray-900 hover:bg-yellow-300 transform hover:scale-105 cursor-pointer active:scale-95'
+                            }`}
+                        >
+                            {tile !== 0 ? tile : ''}
+                        </div>
+                    ))}
+                </div>
+
+                {isSolved && (
+                    <div className="mt-4 p-4 bg-green-500 text-white font-bold text-xl rounded-lg shadow-2xl animate-bounce">
+                        {t('game_win')}
+                    </div>
+                )}
+            </div>
+            {/* --- End Playable Game Section --- */}
+
+            <p className="mt-8 text-sm text-gray-500">
+                {t('game_feedback_hint')}
+            </p>
+        </div>
+    );
+};
+
+// --- Home Component ---
+const HomeContent = ({ t }) => (
+    <div className="bg-white p-6 rounded-lg shadow-xl text-center">
+        <Home className="w-16 h-16 mx-auto text-purple-600 mb-4" />
+        <h2 className="text-3xl font-bold text-gray-800 mb-4">{t('home_title')}</h2>
+        <p className="text-lg text-gray-600 mb-6">
+            {t('home_subtitle')}
+        </p>
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <FeatureCard icon={Bot} title={t('ai_chat')} description={t('feature_ai_chat')} color="emerald" />
+            <FeatureCard icon={Gamepad2} title={t('games')} description={t('feature_games')} color="purple" />
+            <FeatureCard icon={MessageSquare} title={t('feedback')} description={t('feature_feedback')} color="red" />
+            <FeatureCard icon={Info} title={t('about')} description={t('feature_about')} color="yellow" />
+        </div>
+        <p className="mt-8 text-sm text-gray-500">
+            {t('nav_hint')}
+        </p>
+    </div>
+);
+
+const FeatureCard = ({ icon: Icon, title, description, color }) => (
+    <div className={`p-4 rounded-xl shadow-lg border-t-4 border-${color}-500 bg-${color}-50 transform hover:shadow-2xl transition duration-300`}>
+        <Icon className={`w-8 h-8 mx-auto text-${color}-600 mb-2`} />
+        <h3 className="font-semibold text-gray-800">{title}</h3>
+        <p className="text-xs text-gray-500 mt-1">{description}</p>
+    </div>
+);
+
+
+const Footer = ({ t }) => (
+    <footer className="bg-gray-900 text-white p-6 mt-12 rounded-t-xl shadow-inner shadow-gray-700">
+        <div className="max-w-4xl mx-auto">
+            <h3 className="text-2xl font-bold mb-3 text-yellow-400">{t('about')}</h3>
+            <p className="text-gray-300 mb-4 font-medium italic">
+                {t('motto')}: "{t('motto_value')}"
+            </p>
+            {t('motto_en') && (
+                <p className="text-gray-300 mb-6 text-sm">
+                    {t('motto_en')}
+                </p>
+            )}
+            
+            <div className="grid md:grid-cols-2 gap-6 text-sm">
+                <div className="p-4 bg-gray-800 rounded-lg border border-gray-700">
+                    <p className="font-semibold text-purple-400 mb-2 border-b border-gray-700 pb-1">{t('creator')}</p>
+                    <p className="mt-1 text-gray-200 text-base font-bold">S. Sipiraj</p>
+                    <p className="text-gray-400">{t('role')}</p>
+                    <p className="text-gray-400">{t('email')}: <a href="mailto:sipiraj@gmail.com" className="text-purple-300 hover:underline">sipiraj@gmail.com</a></p>
+                </div>
+
+                <div className="p-4 bg-gray-800 rounded-lg border border-gray-700">
+                    <p className="font-semibold text-purple-400 mb-2 border-b border-gray-700 pb-1">{t('support')}</p>
+                    
+                    {/* Digital Payment Site Link */}
+                    <p className="mt-1 text-gray-200 font-bold mb-2">{t('payment_site_label')}</p>
+                    <a 
+                        href="https://example.com/sjcasino-payment" // Placeholder URL
+                        target="_blank" 
+                        rel="noopener noreferrer" 
+                        className="inline-block px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded-full text-xs font-semibold transition duration-200 shadow-md"
+                    >
+                        {t('payment_site_link_text')}
+                    </a>
+
+                    <p className="mt-4 text-gray-200">வங்கி: Commercial Bank</p>
+                    <p className="text-gray-200 font-bold break-words">{t('ac_number')}: 8027778001</p>
+                    <p className="text-xs text-red-400 mt-2">{t('confirm_payment')}</p>
+                </div>
+            </div>
+            
+            <p className="text-center text-xs text-gray-500 mt-8 border-t border-gray-700 pt-4">
+                © {new Date().getFullYear()} அனைத்து உரிமைகளும் பாதுகாக்கப்பட்டவை. | பதிப்பு: 1.2 (Neon Glow Edition)
+            </p>
+        </div>
+    </footer>
+);
+
+
+export default function App() {
+    const [activeTab, setActiveTab] = useState('Home');
+    const [userId, setUserId] = useState(null);
+    const [isAuthReady, setIsAuthReady] = useState(false);
+    const [language, setLanguage] = useState('ta'); // Default to Tamil
+    const footerRef = useRef(null);
+    
+    // Translation function
+    const t = useCallback((key) => TRANSLATIONS[language][key] || key, [language]);
+
+    // 1. Firebase Initialization and Authentication
+    useEffect(() => {
+        if (!firebaseConfig || !Object.keys(firebaseConfig).length) {
+            console.error("Firebase config is missing or invalid.");
+            setIsAuthReady(true);
+            return;
+        }
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+            
+            if (db && db.app && db.app.options && db.app.options.apiKey) {
+                 import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js").then(({ setLogLevel }) => {
+                    setLogLevel('debug');
+                });
+            }
+
+            const authenticate = async () => {
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (error) {
+                    console.error("Firebase Authentication failed:", error);
+                    signInAnonymously(auth); // Fallback to anonymous sign-in
+                }
+            };
+
+            const unsubscribe = onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    setUserId(user.uid);
+                } else {
+                    // Use a random UUID if anonymous sign-in fails or is not available (fallback)
+                    setUserId(crypto.randomUUID());
+                }
+                setIsAuthReady(true);
+            });
+
+            authenticate();
+
+            return () => unsubscribe();
+        } catch (e) {
+            console.error("Error initializing Firebase:", e);
+            setIsAuthReady(true);
+        }
+    }, []);
+
+    // Scroll to the footer when the About tab is clicked
+    const handleTabClick = (tabName) => {
+        if (tabName === 'About') {
+            footerRef.current?.scrollIntoView({ behavior: 'smooth' });
+        } else {
+            setActiveTab(tabName);
+        }
+    };
+
+    const renderContent = () => {
+        if (!isAuthReady) {
+            return (
+                <div className="flex justify-center items-center h-64 bg-white rounded-lg shadow-xl">
+                    <Loader2 className="w-8 h-8 animate-spin text-purple-500 mr-2" />
+                    <span className="text-lg text-gray-600">{t('loading')}</span>
+                </div>
+            );
+        }
+
+        switch (activeTab) {
+            case 'Home':
+                return <HomeContent t={t} />;
+            case 'Games':
+                return <Games t={t} />;
+            case 'Feedback':
+                return <Feedback db={db} userId={userId} t={t} />;
+            case 'AIChat':
+                return <AIChat userId={userId} t={t} />;
+            default:
+                return <HomeContent t={t} />;
+        }
+    };
+
+    return (
+        <div className="min-h-screen bg-gray-100 font-sans flex flex-col">
+            <style>
+                {/* Custom CSS for Neon Effect and Scrollbar */}
+                {`
+                .neon-glow-sj {
+                    text-shadow: 0 0 7px rgba(255, 0, 255, 0.7), 0 0 10px rgba(255, 0, 255, 0.5), 0 0 15px rgba(255, 0, 255, 0.3);
+                    color: #FF00FF; /* Magenta/Fuchsia Neon */
+                }
+                .neon-glow-casino {
+                    text-shadow: 0 0 5px rgba(255, 255, 0, 0.7), 0 0 8px rgba(255, 255, 0, 0.5);
+                    color: #FFFF00; /* Yellow Neon */
+                }
+                .custom-scrollbar::-webkit-scrollbar {
+                    width: 6px;
+                }
+                .custom-scrollbar::-webkit-scrollbar-thumb {
+                    background-color: #a855f7; /* Purple-500 */
+                    border-radius: 3px;
+                }
+                .custom-scrollbar::-webkit-scrollbar-track {
+                    background: #f1f1f1;
+                }
+                `}
+            </style>
+            <header className="sticky top-0 z-10 bg-gray-900 shadow-2xl shadow-purple-900/50 p-4">
+                <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-center">
+                    
+                    {/* Neon Glowing Title: SJ (Big) Casino (Small, Below) */}
+                    <div className="flex flex-col items-center sm:items-start mb-4 sm:mb-0">
+                        <div className="flex flex-row items-end space-x-1">
+                            {/* SJ - Big and Magenta Glowing */}
+                            <span className="text-6xl font-black neon-glow-sj leading-none" style={{ fontFamily: 'Impact, sans-serif', letterSpacing: '4px' }}>
+                                SJ
+                            </span>
+                            {/* Casino - Small and Yellow Glowing, slightly aligned to the right */}
+                            <span className="text-xl font-bold neon-glow-casino" style={{ fontFamily: 'Impact, sans-serif' }}>
+                                {t('casino_label')}
+                            </span>
+                        </div>
+                        <span className="text-sm text-gray-400 mt-1">{t('app_tagline')}</span>
+                    </div>
+
+                    
+                    <nav className="flex space-x-2 sm:space-x-4">
+                        <HeaderButton icon={Home} label={t('home')} isActive={activeTab === 'Home'} onClick={() => handleTabClick('Home')} />
+                        <HeaderButton icon={Gamepad2} label={t('games')} isActive={activeTab === 'Games'} onClick={() => handleTabClick('Games')} />
+                        <HeaderButton icon={MessageSquare} label={t('feedback')} isActive={activeTab === 'Feedback'} onClick={() => handleTabClick('Feedback')} />
+                        <HeaderButton icon={Bot} label={t('ai_chat')} isActive={activeTab === 'AIChat'} onClick={() => handleTabClick('AIChat')} />
+                        <HeaderButton icon={Info} label={t('about')} isActive={false} onClick={() => handleTabClick('About')} />
+                    </nav>
+                </div>
+                 <div className="max-w-6xl mx-auto mt-4">
+                    <LanguageSelector language={language} setLanguage={setLanguage} />
+                </div>
+            </header>
+
+            <main className="flex-grow max-w-6xl mx-auto w-full p-4 md:p-8">
+                {renderContent()}
+
+                {/* Display User ID for collaboration purposes */}
+                {userId && (
+                    <div className="mt-8 p-3 bg-purple-100 text-purple-800 rounded-lg text-sm text-center shadow-md">
+                        <span className="font-semibold">{t('user_id')}:</span> {userId}
+                    </div>
+                )}
+            </main>
+
+            {/* About Section (The required detail at the bottom) */}
+            <div ref={footerRef}>
+                <Footer t={t} />
+            </div>
+        </div>
+    );
+}
